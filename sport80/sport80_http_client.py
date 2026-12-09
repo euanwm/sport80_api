@@ -121,11 +121,13 @@ class SportEightyHTTP:
         """ Fetches the event index per year """
         api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'], EndPoint.EVENT_INDEX.value)
         payload = {"date_range_start": f"{year}-01-01", "date_range_end": f"{year}-12-31"}
-        get_page = self.http_session.post(api_url, headers=self.standard_headers, json=payload)
+        get_page = self.http_session.post(f"{api_url}?p=0&l=10000", headers=self.standard_headers,
+                                          json=payload)
         if get_page.ok:
-            page_data = self.__collate_results(get_page.json(), payload)
-            collated_index = collate_index(page_data)
-            return collated_index
+            page = get_page.json()
+            if page['total'] > len(page['data']):
+                raise RuntimeError(f"Event index for {year}: got {len(page['data'])} of {page['total']}")
+            return collate_index({0: page})
 
     def get_event_results(self, event_dict: dict):
         """ Uses the integer that follows the event url API """
