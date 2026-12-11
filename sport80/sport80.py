@@ -40,7 +40,7 @@ class SportEighty:
     def start_list(self, event_id: str) -> Union[list, dict]:
         """
         Returns a dict or list containing the start list for the given event
-        :param event_id: The event id from event_index()
+        :param event_id: The event 'id' from upcoming_events()
         :return: Default is a list of dicts containing the start list for the given event, this is configurable in the
         init with the return_dict parameter
         """

@@ -2,12 +2,13 @@
 import logging
 import json
 import re
-from urllib.parse import urljoin
+from datetime import date
+from urllib.parse import urljoin, urlsplit
 from typing import Union, Optional
 import requests
 
-from .pages_enum import EndPoint, LegacyEndPoint
-from .helpers import pull_tables, convert_to_json, collate_index, event_dict_to_list
+from .pages_enum import EndPoint
+from .helpers import collate_index, event_dict_to_list, list_to_dict
 
 
 class SportEightyHTTP:
@@ -36,7 +37,7 @@ class SportEightyHTTP:
 
     def pull_domain_env(self) -> dict:
         """ On both BWL and USAW sites, there is a JS dict needed for the API calls to work """
-        get_page = requests.get(urljoin(self.domain, EndPoint.INDEX_PAGE.value))
+        get_page = requests.get(urljoin(self.domain, EndPoint.INDEX_PAGE.value), timeout=60)
         page_data = get_page.text
         reggie = re.compile(r"window.env = ({.*?});", re.DOTALL)
         match = reggie.search(page_data)
@@ -91,16 +92,11 @@ class SportEightyHTTP:
             start_cat = self.__get_rankings_table(start_cat_int)
         return available_end_points
 
-    def get_rankings_table(self, category, a_date, z_date, wt_class):
-        api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'], EndPoint.rankings_url(category))
-        payload = {"date_range_start": a_date, "date_range_end": z_date, "weight_class": wt_class}
-        get_page = self.http_session.get(api_url, headers=self.standard_headers)
-        return get_page.json()
-
     def get_rankings(self, a_date: str, z_date: str, additional_args=None) -> list[dict]:
         """ Returns a dict containing the rankings for the given date range """
         results = []
-        api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'], EndPoint.ALL_RANKINGS.value + "?p=0&l=1000&sort=&d=&s=")
+        api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'],
+                          EndPoint.ALL_RANKINGS.value + "?p=0&l=1000&sort=&d=&s=")
         payload = {"date_range_start": a_date, "date_range_end": z_date}
         if additional_args:
             payload.update(additional_args)
@@ -126,14 +122,16 @@ class SportEightyHTTP:
         if get_page.ok:
             page = get_page.json()
             if page['total'] > len(page['data']):
-                raise RuntimeError(f"Event index for {year}: got {len(page['data'])} of {page['total']}")
+                raise RuntimeError(
+                    f"Event index for {year}: got {len(page['data'])} of {page['total']}")
             return collate_index({0: page})
 
     def get_event_results(self, event_dict: dict):
         """ Uses the integer that follows the event url API """
         # todo: below line needs serious refactoring
         event_id: str = event_dict['action'][0]['route'].split('/')[-1]
-        api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'], EndPoint.event_results_url(event_id))
+        api_url = urljoin(self.domain_env['RANKINGS_DOMAIN_URL'],
+                          EndPoint.event_results_url(event_id))
         get_page = self.http_session.post(api_url, headers=self.standard_headers)
         collated_pages = self.__collate_results(get_page.json())
         combined_data = collate_index(collated_pages)
@@ -148,7 +146,8 @@ class SportEightyHTTP:
         current_page = page_one
         index = 1
         while current_page['next_page_url'] is not None:
-            all_pages[index] = current_page = self.__next_page(current_page['next_page_url'], payload)
+            current_page = self.__next_page(current_page['next_page_url'], payload)
+            all_pages[index] = current_page
             index = index + 1
         return all_pages
 
@@ -165,23 +164,42 @@ class SportEightyHTTP:
         if get_page.ok:
             return self.__collate_results(get_page.json())
 
-    # LEGACY CODE THAT STILL WORKS
+    def __rows(self, rows: list[dict]) -> Union[list, dict]:
+        """ Shapes rows the same way as the event results: index dict, or header + rows """
+        indexed = list_to_dict(rows)
+        if self.return_dict or not rows:
+            return indexed
+        return event_dict_to_list(indexed)
+
     def get_upcoming_events(self) -> Union[list, dict]:
-        """ Returns the upcoming events list """
-        logging.info("get_upcoming_events called")
-        api_url = urljoin(self.domain, LegacyEndPoint.UPCOMING_EVENTS.value)
-        get_page = self.http_session.get(api_url)
-        upcoming_events = pull_tables(get_page)
-        if self.return_dict:
-            return convert_to_json(upcoming_events)
-        return upcoming_events
+        """ Returns every event from today onwards """
+        api_url = urljoin(self.domain, EndPoint.UPCOMING_EVENTS.value) + "?p=0&i=100"
+        form = {"from_date": (None, date.today().isoformat())}
+        rows = []
+        while api_url:
+            get_page = self.http_session.post(api_url, files=form)
+            get_page.raise_for_status()
+            page = get_page.json()
+            rows.extend(page['data'])
+            api_url = page['next_page_url']
+        return self.__rows(rows)
 
     def get_start_list(self, event_id: str) -> Union[list, dict]:
         """ Returns a specific upcoming events start list """
-        logging.info("get_start_list called")
-        api_url = urljoin(self.domain, LegacyEndPoint.START_LIST.value + event_id)
-        get_page = self.http_session.get(api_url)
-        start_list = pull_tables(get_page)
-        if self.return_dict:
-            return convert_to_json(start_list)
-        return start_list
+        # The old report URL redirects to /public/events/<event>/entries/<stage>, which is the
+        # only public place the stage id is exposed.
+        entries_page = self.http_session.get(
+            urljoin(self.domain, EndPoint.START_LIST.value + str(event_id)))
+        entries_page.raise_for_status()
+        api_url = urljoin(self.domain, urlsplit(entries_page.url).path.replace(
+            "/public/events/", "/api/public/events/datatable/"))
+        rows, page_no = [], 0
+        while True:
+            get_page = self.http_session.post(f"{api_url}?data=1&p={page_no}&l=100",
+                                              json={"columns": [], "filters": {}})
+            get_page.raise_for_status()
+            page = get_page.json()
+            rows.extend(page['data'])
+            page_no += 1
+            if not page['data'] or len(rows) >= int(page['total']):
+                return self.__rows(rows)
