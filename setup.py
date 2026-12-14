@@ -10,8 +10,7 @@ setup(
     author="Euan Meston",
     author_email="euanmeston@gmail.com",
     license="BSD",
-    install_requires=["requests",
-                      "beautifulsoup4"],
-    classifiers=["Programming Language :: Python :: 3.11"],
-    python_requires='>=3.8'
+    install_requires=["requests"],
+    classifiers=[f"Programming Language :: Python :: 3.{minor}" for minor in range(11, 16)],
+    python_requires='>=3.11'
 )

@@ -4,11 +4,11 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-pylint = "*"
 requests = "*"
-beautifulsoup4 = "*"
 
 [dev-packages]
+pylint = "*"
+pytest = "*"
 
 [requires]
 python_version = "*"
